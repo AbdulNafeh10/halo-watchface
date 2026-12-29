@@ -10,10 +10,9 @@ for s in shots:
     share = {'STEP': min(1, s['steps'] / s['goal']), 'HEART': ((s['heart'] or 40) - 40) / 150, 'BATTERY': s['battery'] / 100, 'BIO_CHARGE': (s['charge'] or 0) / 100}
     def put(src, x, y):
         p = picture(src); im.alpha_composite(p, (round(x), round(y))); return p.width
-    def sweep(w):   # an arc with round ends
+    def sweep(w):   # an arc with flat ends, as the watch draws them
         a, b = w['start_angle'], w['end_angle']; b = a + (b - a) * share[w['type']] if 'type' in w else b; y, x = np.mgrid[0:480, 0:480] - 239.5; at = (np.degrees(np.arctan2(x, -y)) - a) % 360; r = w['radius']; d = abs(np.hypot(x, y) - r)
-        for t in (a, b): d = np.where(at <= b - a, d, np.where(t == a, np.inf, d)); q = np.radians(t); d = np.minimum(d, np.hypot(x - r * math.sin(q), y + r * math.cos(q)))
-        k = np.clip(w['line_width'] / 2 + .5 - d, 0, 1); c = np.zeros((480, 480, 4), np.uint8); c[..., :3] = [w['color'] >> 16, w['color'] >> 8 & 255, w['color'] & 255]; c[..., 3] = k * 255; im.alpha_composite(Image.fromarray(c, 'RGBA'))
+        long = np.minimum(np.where(at > 180 + (b - a) / 2, at - 360, at), b - a - np.where(at > 180 + (b - a) / 2, at - 360, at)) * r * math.pi / 180; k = np.clip(w['line_width'] / 2 + .5 - d, 0, 1) * np.clip(long + .5, 0, 1); c = np.zeros((480, 480, 4), np.uint8); c[..., :3] = [w['color'] >> 16, w['color'] >> 8 & 255, w['color'] & 255]; c[..., 3] = k * 255; im.alpha_composite(Image.fromarray(c, 'RGBA'))
     for w in s['drawn']:
         kind = w['kind']
         if not w['visible'] or w.get('show_level') and w['show_level'] != ('ONAL_AOD' if rest else 'ONLY_NORMAL'): continue
@@ -38,14 +37,16 @@ for s in shots:
     if rest: print('always-on lit %.1f%%' % lit); assert lit < 10
     faces.append(im)
 faces[0].resize((240, 240), Image.LANCZOS).save(A + 'icon.png'); faces[0].convert('RGB').save('dist/one.png')
-ink = {f + c: (lambda x: (x[0], x[-1] + 1))(np.where((np.asarray(picture(f'{f}/{c}.png'))[..., 3] > 127).any(0))[0]) for f in ('hour/rest', 'min/rest') for c in '0123456789'}
-seen = set(); splits = set(); offs = []
-for hour, minute, hx, hs, mx, ms in json.load(open('dist/clocks.json')):
-    spots = [(x + i * (picture(f + '/0.png').width + space) + ink[f + c][0], x + i * (picture(f + '/0.png').width + space) + ink[f + c][1]) for f, text, x, space in (('hour/rest', hour, hx, hs), ('min/rest', minute, mx, ms)) for i, c in enumerate(text)]
-    gaps = [b[0] - a[1] for a, b in zip(spots, spots[1:])]; split = gaps.pop(len(hour) - 1); seen.update(gaps)
-    off = (spots[0][0] + spots[-1][1]) / 2 - 240; offs.append(off); splits.add(int(split))
-    assert abs(off) <= 1 and 26 <= split <= 28 and all(3 <= g <= 18 for g in gaps) and spots[-1][1] - spots[0][0] <= 402, (hour, minute, spots)
-print('2880 clocks: off centre at most', max(map(abs, offs)), 'px, digit gaps', sorted(int(g) for g in seen), 'hour to minute', sorted(splits))
+ink = {f + c: (lambda x: (int(x[0]), int(x[-1]) + 1))(np.where((np.asarray(picture(f'{f}/{c}.png'))[..., 3] > 127).any(0))[0]) for f in ('hour', 'min/day', 'hour/rest', 'min/rest') for c in '0123456789'}
+seen = set(); splits = set(); offs = []; calm = []
+def spots(hour, minute, folders, hx, hs, mx, ms): return [tuple(x + i * (picture(f + '/0.png').width + space) + e for e in ink[f + c]) for f, text, x, space in ((folders[0], hour, hx, hs), (folders[1], minute, mx, ms)) for i, c in enumerate(text)]
+for hour, minute, *at in json.load(open('dist/clocks.json')):
+    p = spots(hour, minute, ('hour', 'min/day'), *at[:4]); gaps = [b[0] - a[1] for a, b in zip(p, p[1:])]; split = gaps.pop(len(hour) - 1); seen.update(gaps)
+    off = (p[0][0] + p[-1][1]) / 2 - 240; offs.append(off); splits.add(split)
+    assert abs(off) <= 1 and 26 <= split <= 28 and all(3 <= g <= 18 for g in gaps) and p[-1][1] - p[0][0] <= 402, (hour, minute, p)
+    q = spots(hour, minute, ('hour/rest', 'min/rest'), *at[4:]); calm += [b[0] - a[1] for a, b in zip(q, q[1:])]; assert min(calm) >= 8 and q[0][0] >= 39 and q[-1][1] <= 441, (hour, minute, q)
+print('always-on digits are never closer than', min(calm), 'px')
+print('2880 clocks: off centre at most', max(map(abs, offs)), 'px, digit gaps', sorted(seen), 'hour to minute', sorted(splits))
 mask = Image.new('L', (1920, 1920)); ImageDraw.Draw(mask).ellipse((0, 0, 1919, 1919), fill=255); mask = mask.resize((480, 480))
 sheet = Image.new('RGB', (7 * 500 + 20, 1020), (24, 24, 27))
 for i, f in enumerate(faces): sheet.paste(f.convert('RGB'), (20 + i % 7 * 500, 20 + i // 7 * 500), mask)
