@@ -1,6 +1,6 @@
 import { align, createWidget, data_type, prop, show_level, widget } from '@zos/ui'
 import { Battery, Sleep, Step, Time, Weather } from '@zos/sensor'
-import { DATE, HOUR, MINUTE, SPACE, STEP } from './size.js'
+import { CELL, DATE, HOUR, HOUR_NEXT, LEAD, MINUTE, MINUTE_NEXT, SPLIT, STEP } from './size.js'
 
 const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN']
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC']
@@ -64,19 +64,18 @@ function clock(hours, minutes, show) {
     hour_startY: 124,
     hour_array: digits(hours),
     hour_space: 0,
-    hour_unit_sc: 'space.png',
-    hour_unit_tc: 'space.png',
-    hour_unit_en: 'space.png',
     hour_align: align.LEFT,
     minute_zero: 1,
-    minute_follow: 1,
+    minute_follow: 0,
+    minute_startX: 250,
+    minute_startY: 124,
     minute_array: digits(minutes),
     minute_space: 0,
     minute_align: align.LEFT,
     show_level: show
   }
   const w = createWidget(widget.IMG_TIME, options)
-  w.move = x => w.setProperty(prop.MORE, { ...options, hour_startX: x })
+  w.place = spot => w.setProperty(prop.MORE, { ...options, ...spot })
   return w
 }
 
@@ -160,7 +159,7 @@ WatchFace({
     const cells = ['cell', 'cell/low'].map(folder =>
       value(data_type.BATTERY, folder, 180, 379, 120, align.CENTER_H, unit(`${folder}/percent.png`)))
 
-    let start = 0
+    let placed = ''
     let look = ''
     let sun = {}
 
@@ -181,14 +180,23 @@ WatchFace({
       skies.forEach((parts, i) => parts.forEach(w => visible(w, i === (dark ? 2 : 0) + (wet ? 1 : 0))))
     }
     const tick = () => {
-      // The digits have their own widths, so the row is centred again every minute.
+      // The watch gives every digit the same slot, so each pair gets its own gap and the row is centred again.
       const hour = String(time.getFormatHour())
       const minute = String(time.getMinutes()).padStart(2, '0')
-      const total = [...hour].reduce((sum, c) => sum + HOUR[c], SPACE) + [...minute].reduce((sum, c) => sum + MINUTE[c], 0)
-      const x = Math.round(240 - total / 2)
-      if (x !== start) {
-        start = x
-        ;[...clocks, rest].forEach(c => c.move(x))
+      if (hour + minute !== placed) {
+        placed = hour + minute
+        const [a, b] = hour
+        const [c, d] = minute
+        const hours = b ? HOUR_NEXT[a][b] + HOUR[b] : HOUR[a]
+        const minutes = MINUTE_NEXT[c][d] + MINUTE[d]
+        const x = Math.round(240 - (hours + SPLIT + minutes) / 2)
+        const spot = {
+          hour_startX: x - LEAD,
+          hour_space: b ? HOUR_NEXT[a][b] - CELL : 0,
+          minute_startX: x + hours + SPLIT - LEAD,
+          minute_space: MINUTE_NEXT[c][d] - CELL
+        }
+        ;[...clocks, rest].forEach(w => w.place(spot))
       }
       const words = [DAYS[time.getDay() - 1], DATE_GAP, ...String(time.getDate()), DATE_GAP, MONTHS[time.getMonth() - 1]]
       dates.forEach(show => show(words))

@@ -20,14 +20,27 @@ def save(rgb, alpha, name, box=(0, 0, 480, 480)):   # colours and coverage at 4x
 def arc(cx, cy, r, w, start, sweep, value):
     f = Halo(); f.band(cx, cy, r, w, start, sweep, value, WHITE); return f.c[..., 0]
 
-def word(name, text, h, color, a=1, w=.15, gap=.17, pad=(6, 8), shadow=0, fade=None):   # one glyph or word; its side margins are half the letter gap
-    ink = wide(text, h, w, gap); W = round(ink + gap * h); M = round((h + pad[0] + pad[1] + 60) * S); M = max(M, (W + 60) * S); x = 20 + (W - ink) / 2; base = 20 + pad[0] + h
+def word(name, text, h, color, a=1, w=.15, gap=.17, pad=(6, 8), shadow=0, fade=None, cell=0, lead=None):   # one glyph or word; its side margins are half the letter gap
+    ink = wide(text, h, w, gap); W = cell or round(ink + gap * h); M = round((h + pad[0] + pad[1] + 60) * S); M = max(M, (W + 60) * S); x = 20 + ((W - ink) / 2 if lead is None else lead); base = 20 + pad[0] + h
     m = T.draw(text, x, base, h, w, gap, M, S) if text.strip() else np.zeros((M, M), np.float32); rgb = np.broadcast_to(col(color or WHITE), (M, M, 3)); alpha = m * a
     if fade: t = np.clip((np.arange(M) / S - base + h) / h, 0, 1)[:, None, None]; rgb = np.broadcast_to(col(fade[0]) * (1 - t) + col(fade[1]) * t, (M, M, 3))
     if shadow:
         s = np.roll(gaussian_filter(m, 2.6 * S), round(2.2 * S), 0) * shadow; alpha = m + s * (1 - m); rgb = rgb * (m / np.maximum(alpha, 1e-6))[..., None]
     save(rgb, alpha, name, (20, 20, 20 + W, 20 + pad[0] + h + pad[1])); return W
-def digits(folder, h, color, a=1, **k): return [word(f'{folder}/{c}.png', c, h, color, a, **k) for c in '0123456789']
+def digits(folder, h, color, a=1, **k):   # the watch steps by the width of the first digit, so they all get the same
+    k = dict(cell=round(wide('0', h, k.get('w', .15), k.get('gap', .17)) + k.get('gap', .17) * h)) | k
+    for c in '0123456789': word(f'{folder}/{c}.png', c, h, color, a, **k)
+CELL, LEAD, SPLIT = 100, 8, 27             # clock digits: slot width, room for the shadow, gap between hours and minutes
+BOLD, THIN = dict(w=.158, gap=.122), dict(w=.092, gap=.135)
+def edges(style):   # where the ink of each digit really starts and ends
+    out = []
+    for c in '0123456789': x = np.where((T.draw(c, 40, 160, 118, *style.values(), 200 * S, S) > .5).any(0))[0]; out.append((x[0] / S - 40, (x[-1] + 1) / S - 40))
+    return out
+def slots(folder, color, style, **k):   # clock digits, all starting at the same spot in their slot
+    for c, (left, _) in zip('0123456789', edges(style)): word(f'{folder}/{c}.png', c, 118, color, cell=CELL, lead=LEAD - left, pad=(6, 12), **style, **k)
+def spacing(style):   # the width of each digit, and how far the second digit of every pair sits from the first
+    ink = [b - a for a, b in edges(style)]; close = lambda a, b: T.TIGHT.get(a + b, 0) - .03 * (b == '4')   # the slope of a 4 leaves air on its left
+    return [round(w) for w in ink], [[round(ink[int(a)] + (style['gap'] + close(a, b)) * 118) for b in '0123456789'] for a in '0123456789']
 
 def scene(tone):
     f = Halo(); f.c = dial(tone); f.band(*RING[:3], 15, *RING[4:], 1, '000000'); f.band(240, 240, 222.6, .8, *RING[4:], 1, WHITE, alpha=.15)
@@ -38,25 +51,25 @@ def scene(tone):
     Image.fromarray(np.stack([k[..., 0] << 3 | k[..., 0] >> 2, k[..., 1] << 2 | k[..., 1] >> 4, k[..., 2] << 3 | k[..., 2] >> 2], -1).astype(np.uint8)).save(OUT + f'dial/{tone}.png', optimize=True)
     a, b = map(col, DIAL[tone][3:]); t = np.clip(((np.degrees(np.arctan2(X - 240, 240 - Y)) - RING[4]) % 360) / RING[5], 0, 1); t = np.where(t >= 1, 0, t)[..., None]
     end = (np.degrees(np.arctan2(X - 240, 240 - Y)) % 360 < 180) & (Y > 240) & (t[..., 0] == 0); t[end] = 1
-    save(a * (1 - t) + b * t, arc(*RING, 1), f'ring/{tone}.png'); digits(f'min/{tone}', 118, None, w=.092, gap=.135, pad=(6, 12), shadow=.26, fade=(WHITE, DIAL[tone][4]))
+    save(a * (1 - t) + b * t, arc(*RING, 1), f'ring/{tone}.png'); slots(f'min/{tone}', None, THIN, shadow=.26, fade=(WHITE, DIAL[tone][4]))
 def cover(i):   # hides the part of the ring that is not earned yet, leaving a round end
     whole = arc(*RING[:3], 13, *RING[4:], 1); save('000000', whole * (1 - arc(*RING, i / STEPS)) if i else whole, f'cover/{i}.png')
 def gauge(job):
     name, tint, i = job; save(tint, arc(240, 240, 42.5, 7, 225, 270, max(.004, i / LEVELS)), f'{name}/{i}.png', (192, 192, 288, 288))
 def rest():
     size = {}
-    size['HOUR'] = digits('hour', 118, None, w=.158, gap=.122, pad=(6, 12), shadow=.26, fade=(WHITE, 'EEF2F8')); digits('hour/rest', 118, AOD, w=.158, gap=.122, pad=(6, 12))
-    digits('min/rest', 118, AOD, w=.092, gap=.135, pad=(6, 12)); size['MINUTE'] = [round(wide(c, 118, .092, .135) + .135 * 118) for c in '0123456789']
-    size['SPACE'] = 12; Image.new('RGBA', (12, 136)).save(OUT + 'space.png'); Image.new('RGBA', (4, 4)).save(OUT + 'blank.png')
+    slots('hour', None, BOLD, shadow=.26, fade=(WHITE, 'EEF2F8')); slots('hour/rest', AOD, BOLD)
+    slots('min/rest', AOD, THIN); size |= dict(CELL=CELL, LEAD=LEAD, SPLIT=SPLIT); size['HOUR'], size['HOUR_NEXT'] = spacing(BOLD); size['MINUTE'], size['MINUTE_NEXT'] = spacing(THIN)
+    Image.new('RGBA', (4, 4)).save(OUT + 'blank.png')
     k = dict(gap=.26); size['DATE'] = {}
     for folder, color, a in (('date', WHITE, .72), ('date/rest', AOD2, 1)):
         for t in [*'0123456789', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN', 'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC']: size['DATE'][t] = word(f'{folder}/{t}.png', t, 16, color, a, **k)
     size['STEP'] = {}
     for folder, color in (('step', WHITE), ('step/rest', AOD2)):
         for c, n in [*zip('0123456789', '0123456789'), (',', 'comma')]: size['STEP'][n] = word(f'{folder}/{n}.png', c, 21, color)
-    size['VALUE'] = digits('value', 26, WHITE); word('value/none.png', '-', 26, WHITE, .5); size['NONE'] = Image.open(OUT + 'value/none.png').width
+    digits('value', 26, WHITE); word('value/none.png', '-', 26, WHITE, .5)
     for folder, color in (('temp', WHITE), ('temp/rest', AOD2)): digits(folder, 24, color); word(f'{folder}/degree.png', '~', 24, color); word(f'{folder}/minus.png', '-', 24, color); word(f'{folder}/none.png', '-', 24, color, .5)
-    size['TEMP'] = [round(wide(t, 24) + .17 * 24) for t in ('18~',)][0]; digits('uv', 22, WHITE); word('uv/none.png', '-', 22, WHITE, .5); size['UV'] = word('uv/label.png', 'UV', 18, WHITE, .72)
+    digits('uv', 22, WHITE); word('uv/none.png', '-', 22, WHITE, .5); word('uv/label.png', 'UV', 18, WHITE, .72)
     for i, c in enumerate(UV): word(f'uv/level{i + 1}.png', 'UV', 18, c)
     for folder, color, a in (('cell', WHITE, .8), ('cell/low', AMBER, .92)): digits(folder, 18, color, a, gap=.2); word(f'{folder}/percent.png', '%', 18, color, a, gap=.2)
     for i in range(1, CELLS + 1): save(AMBER if i <= 3 else WHITE, arc(240, 240, 177, 3.6, 191 - 22 * i / CELLS, 22, i / CELLS), f'battery/{i}.png', (200, 408, 280, 424))
@@ -71,7 +84,7 @@ def rest():
 def run(job): return job[0](*job[1:])
 if __name__ == '__main__':
     for d in ('time', 'rest', 'ring', 'small', 'battery', 'weather', 'fonts'): shutil.rmtree(OUT + d, ignore_errors=True)   # the first design's art
-    for f in ('dot.png', 'track.png'): os.path.exists(OUT + f) and os.remove(OUT + f)
+    for f in ('dot.png', 'track.png', 'space.png'): os.path.exists(OUT + f) and os.remove(OUT + f)
     for d in ('dial', 'ring', 'cover', 'sleep', 'pulse', 'charge', 'hour/rest', 'min/rest', *(f'min/{t}' for t in DIAL), 'date/rest', 'step/rest', 'value', 'temp/rest', 'uv', 'cell/low', 'battery', 'weather'): os.makedirs(OUT + d, exist_ok=True)
     jobs = [(rest,), *((scene, t) for t in DIAL), *((cover, i) for i in range(STEPS + 1)), *((gauge, (n, t, i)) for n, t in (('sleep', SLEEP), ('pulse', PULSE), ('charge', CHARGE)) for i in range(1, LEVELS + 1))]
     with ProcessPoolExecutor(5) as pool: list(pool.map(run, jobs))
