@@ -82,10 +82,29 @@ function fitted([a, b], [c, d]) {
     minute_space: MINUTE_NEXT[c][d] - CELL
   }
 }
+// Room for two times at once, for the moment one turns into the other.
+function between(from, to) {
+  const a = fitted(...from)
+  const b = fitted(...to)
+  const spaces = [[from, a], [to, b]].filter(([time]) => time[0].length > 1).map(([, spot]) => spot.hour_space)
+  return {
+    hour_startX: b.hour_startX,
+    hour_space: spaces.length ? Math.max(...spaces) : 0,
+    minute_startX: b.hour_startX + Math.max(a.minute_startX - a.hour_startX, b.minute_startX - b.hour_startX),
+    minute_space: Math.max(a.minute_space, b.minute_space)
+  }
+}
 // Always-on keeps one fixed gap, because the digits can change there before this code gets to run.
 const steady = hour => {
   const x = 138 - 48 * hour.length
   return { hour_startX: x, hour_space: -4, minute_startX: x + 96 * hour.length + 8, minute_space: -4 }
+}
+
+// While the screen is off the digits move on alone, so every slot gets room for the widest one until the next wake.
+const roomy = hour => {
+  const long = hour.length > 1 || hour >= 7
+  const x = long ? 47 : 96
+  return { hour_startX: x - LEAD, hour_space: -2, minute_startX: x + (long ? 98 : 0) + 84 + SPLIT - LEAD, minute_space: -4 }
 }
 
 function clock(hours, minutes, show) {
@@ -113,9 +132,8 @@ function clock(hours, minutes, show) {
 const NIGHT = { 0: 26, 1: 27, 3: 28 }
 const WET = [1, 5, 7, 10, 12, 15, 18, 19, 20, 21, 24, 27]
 
-function today() {
+function today(sensor) {
   return attempt(() => {
-    const sensor = new Weather()
     const all = sensor.getForecast ? sensor.getForecast() : sensor.getForecastWeather()
     return { day: all.forecastData.data[0], sun: all.tideData.data[0] }
   }, {})
@@ -159,6 +177,7 @@ WatchFace({
       return typeof sensor.getCurrent() === 'number' ? sensor : null
     }, null)
     const sleep = attempt(() => new Sleep(), null)
+    const weather = attempt(() => new Weather(), null)
 
     createWidget(widget.FILL_RECT, { x: 0, y: 0, w: 480, h: 480, color: 0x000000 })
     const dial = image('dial/day.png', 0, 0)
@@ -221,36 +240,42 @@ WatchFace({
       clocks.forEach((c, i) => visible(c, i === tone))
       skies.forEach((parts, i) => parts.forEach(w => visible(w, i === (dark ? 2 : 0) + (wet ? 1 : 0))))
     }
-    // The watch swaps the digits by itself, so the gaps for the next minute go in just before it does.
+    // The watch swaps the digits by itself. Just before it does, the gaps open up enough for both times.
     const place = ahead => {
-      const at = time.getHours() * 60 + time.getMinutes() + (ahead ? 1 : 0)
-      const twelve = attempt(() => time.getHourFormat() === TIME_HOUR_FORMAT_12, false)
-      const h = Math.floor(at / 60) % 24
-      const hour = String(twelve ? h % 12 || 12 : h)
-      const minute = String(at % 60).padStart(2, '0')
-      if (hour + minute === placed) return
-      placed = hour + minute
-      const spot = fitted(hour, minute)
+      const now = time.getHours() * 60 + time.getMinutes()
+      const reads = time.getFormatHour()
+      const twelve = reads !== time.getHours() || attempt(() => time.getHourFormat() === TIME_HOUR_FORMAT_12, false)
+      const text = at => {
+        const h = Math.floor(at / 60) % 24
+        return [String(twelve ? h % 12 || 12 : h), String(at % 60).padStart(2, '0')]
+      }
+      const shown = [String(reads), text(now)[1]]
+      const next = [...shown, ahead].join()
+      if (next === placed) return
+      placed = next
+      const spot = ahead ? between(shown, text(now + 1)) : fitted(...shown)
       clocks.forEach(w => w.place(spot))
-      rest.place(steady(hour))
+      rest.place(steady(ahead ? text(now + 1)[0] : shown[0]))
     }
     let timer = 0
     const follow = () => {
       clearTimeout(timer)
       const left = 60000 - Date.now() % 60000
-      place(left <= 120)
-      timer = setTimeout(follow, left <= 120 ? left + 50 : Math.min(1000, left - 80))
+      if (left <= 120) place(true)
+      else tick(false)
+      timer = setTimeout(follow, left <= 120 ? left + 50 : Math.min(5000, left - 80))
     }
     const tick = ahead => {
       place(ahead)
       const words = [DAYS[time.getDay() - 1], DATE_GAP, ...String(time.getDate()), DATE_GAP, MONTHS[time.getMonth() - 1]]
       dates.forEach(show => show(words))
-      paint()
-      walk()
+      attempt(paint)
+      attempt(walk)
     }
     const walk = () => {
       if (!step) return
-      const count = step.getCurrent()
+      const count = Math.min(99999, step.getCurrent())
+      if (!(count >= 0)) return
       const part = Math.min(1, count / (attempt(() => step.getTarget(), 0) || 10000))
       const text = [...String(count)]
       const digits = Math.min(5, text.length)
@@ -289,20 +314,32 @@ WatchFace({
       night.arc.setProperty(prop.SRC, known ? `sleep/${Math.max(1, Math.round(score / 4))}.png` : 'blank.png')
       night.text.setProperty(prop.TEXT, known ? String(Math.round(score)) : '-')
     }
-    const power = () => cells.forEach((w, i) => visible(w, (battery.getCurrent() <= LOW) === (i === 1)))
+    const power = () => {
+      const low = attempt(() => battery.getCurrent(), 100) <= LOW
+      cells.forEach((w, i) => visible(w, low === (i === 1)))
+    }
     const refresh = () => {
       attempt(follow)
-      sun = today()
-      tick(false)
-      rested()
-      power()
+      tick(Date.now() % 60000 >= 59880)
+      attempt(() => { sun = today(weather) })
+      attempt(paint)
+      attempt(walk)
+      attempt(rested)
+      attempt(power)
+    }
+
+    const off = () => {
+      attempt(() => clearTimeout(timer))
+      placed = ''
+      const spot = roomy(String(attempt(() => time.getFormatHour(), 12)))
+      clocks.forEach(w => w.place(spot))
     }
 
     // The end of a minute can be announced while the clock still reads the old one.
     time.onPerMinute(() => tick(time.getSeconds() >= 59))
-    battery.onChange(power)
+    attempt(() => battery.onChange(power))
     if (step) step.onChange(walk)
-    createWidget(widget.WIDGET_DELEGATE, { resume_call: refresh, pause_call: () => attempt(() => clearTimeout(timer)) })
+    createWidget(widget.WIDGET_DELEGATE, { resume_call: refresh, pause_call: off })
     refresh()
   }
 })
