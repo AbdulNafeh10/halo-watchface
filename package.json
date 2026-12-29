@@ -1,0 +1,18 @@
+{
+  "name": "halo",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "art": "python tools/art.py",
+    "shots": "node tools/shots.mjs && python tools/shots.py",
+    "build": "zeus build && python tools/package.py"
+  },
+  "devDependencies": {
+    "@zeppos/device-types": "4.0.0",
+    "@zeppos/zeus-cli": "1.10.3"
+  }
+}
