@@ -1,0 +1,77 @@
+# Draws every picture the watch face uses, and writes their widths to watchface/size.js.
+import json, math, os, shutil
+import numpy as np
+from concurrent.futures import ProcessPoolExecutor
+from PIL import Image
+import icons
+from paint import *
+
+OUT = 'assets/xt/'
+LEVELS, STEPS, CELLS = 25, 50, 20          # gauge, step ring and battery positions
+HALF = 17.5                                # degrees kept free each side of six o'clock for the step count
+RING = (240, 240, 230.5, 9, 180 + HALF, 360 - 2 * HALF)
+UV = ('6BE896', 'FFD84A', 'FF9F45', 'FF7A6B', 'D59BFF')   # low to extreme
+AOD, AOD2 = 'DADADE', '85858C'
+
+def save(rgb, alpha, name, box=(0, 0, 480, 480)):   # colours and coverage at 4x, down to one watch pixel
+    x0, y0, x1, y1 = (round(v * S) for v in box); a = np.clip(alpha[y0:y1, x0:x1], 0, 1); c = col(rgb) if isinstance(rgb, str) else rgb[y0:y1, x0:x1]
+    p = np.dstack([np.broadcast_to(c, a.shape + (3,)) * a[..., None], a]); h, w = a.shape; p = p.reshape(h // S, S, w // S, S, 4).mean((1, 3)); k = p[..., 3:]
+    im = np.dstack([np.where(k > 0, p[..., :3] / np.maximum(k, 1e-6), 0), k]); Image.fromarray((np.clip(im, 0, 1) * 255 + .5).astype(np.uint8), 'RGBA').save(OUT + name, optimize=True)
+def arc(cx, cy, r, w, start, sweep, value):
+    f = Halo(); f.band(cx, cy, r, w, start, sweep, value, WHITE); return f.c[..., 0]
+
+def word(name, text, h, color, a=1, w=.15, gap=.17, pad=(6, 8), shadow=0, fade=None):   # one glyph or word; its side margins are half the letter gap
+    ink = wide(text, h, w, gap); W = round(ink + gap * h); M = round((h + pad[0] + pad[1] + 60) * S); M = max(M, (W + 60) * S); x = 20 + (W - ink) / 2; base = 20 + pad[0] + h
+    m = T.draw(text, x, base, h, w, gap, M, S) if text.strip() else np.zeros((M, M), np.float32); rgb = np.broadcast_to(col(color or WHITE), (M, M, 3)); alpha = m * a
+    if fade: t = np.clip((np.arange(M) / S - base + h) / h, 0, 1)[:, None, None]; rgb = np.broadcast_to(col(fade[0]) * (1 - t) + col(fade[1]) * t, (M, M, 3))
+    if shadow:
+        s = np.roll(gaussian_filter(m, 2.6 * S), round(2.2 * S), 0) * shadow; alpha = m + s * (1 - m); rgb = rgb * (m / np.maximum(alpha, 1e-6))[..., None]
+    save(rgb, alpha, name, (20, 20, 20 + W, 20 + pad[0] + h + pad[1])); return W
+def digits(folder, h, color, a=1, **k): return [word(f'{folder}/{c}.png', c, h, color, a, **k) for c in '0123456789']
+
+def scene(tone):
+    f = Halo(); f.c = dial(tone); f.band(*RING[:3], 15, *RING[4:], 1, '000000'); f.band(240, 240, 222.6, .8, *RING[4:], 1, WHITE, alpha=.15)
+    for cx in (122, 240, 358): f.band(cx, 319, 42.5, 7, 225, 270, 1, '000000', alpha=.30)
+    f.band(240, 240, 177, 3.6, 169, 22, 1, '000000', alpha=.34)
+    im = f.c.reshape(480, S, 480, S, 3).mean((1, 3)); top = np.array([31, 63, 31]); fine = np.random.default_rng(1).random((480, 480, 3)); fine += .5 * (fine - gaussian_filter(fine, (1.2, 1.2, 0)))
+    k = np.clip(np.floor(im * top + (fine - fine.min()) / (fine.max() - fine.min())), 0, top).astype(int)   # the watch keeps 16 bit colour, so spread the rounding out here instead of letting it band
+    Image.fromarray(np.stack([k[..., 0] << 3 | k[..., 0] >> 2, k[..., 1] << 2 | k[..., 1] >> 4, k[..., 2] << 3 | k[..., 2] >> 2], -1).astype(np.uint8)).save(OUT + f'dial/{tone}.png', optimize=True)
+    a, b = map(col, DIAL[tone][3:]); t = np.clip(((np.degrees(np.arctan2(X - 240, 240 - Y)) - RING[4]) % 360) / RING[5], 0, 1); t = np.where(t >= 1, 0, t)[..., None]
+    end = (np.degrees(np.arctan2(X - 240, 240 - Y)) % 360 < 180) & (Y > 240) & (t[..., 0] == 0); t[end] = 1
+    save(a * (1 - t) + b * t, arc(*RING, 1), f'ring/{tone}.png'); digits(f'min/{tone}', 118, None, w=.092, gap=.135, pad=(6, 12), shadow=.26, fade=(WHITE, DIAL[tone][4]))
+def cover(i):   # hides the part of the ring that is not earned yet, leaving a round end
+    whole = arc(*RING[:3], 13, *RING[4:], 1); save('000000', whole * (1 - arc(*RING, i / STEPS)) if i else whole, f'cover/{i}.png')
+def gauge(job):
+    name, tint, i = job; save(tint, arc(240, 240, 42.5, 7, 225, 270, max(.004, i / LEVELS)), f'{name}/{i}.png', (192, 192, 288, 288))
+def rest():
+    size = {}
+    size['HOUR'] = digits('hour', 118, None, w=.158, gap=.122, pad=(6, 12), shadow=.26, fade=(WHITE, 'EEF2F8')); digits('hour/rest', 118, AOD, w=.158, gap=.122, pad=(6, 12))
+    digits('min/rest', 118, AOD, w=.092, gap=.135, pad=(6, 12)); size['MINUTE'] = [round(wide(c, 118, .092, .135) + .135 * 118) for c in '0123456789']
+    size['SPACE'] = 12; Image.new('RGBA', (12, 136)).save(OUT + 'space.png'); Image.new('RGBA', (4, 4)).save(OUT + 'blank.png')
+    k = dict(gap=.26); size['DATE'] = {}
+    for folder, color, a in (('date', WHITE, .72), ('date/rest', AOD2, 1)):
+        for t in [*'0123456789', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN', 'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC']: size['DATE'][t] = word(f'{folder}/{t}.png', t, 16, color, a, **k)
+    size['STEP'] = {}
+    for folder, color in (('step', WHITE), ('step/rest', AOD2)):
+        for c, n in [*zip('0123456789', '0123456789'), (',', 'comma')]: size['STEP'][n] = word(f'{folder}/{n}.png', c, 21, color)
+    size['VALUE'] = digits('value', 26, WHITE); word('value/none.png', '-', 26, WHITE, .5); size['NONE'] = Image.open(OUT + 'value/none.png').width
+    for folder, color in (('temp', WHITE), ('temp/rest', AOD2)): digits(folder, 24, color); word(f'{folder}/degree.png', '~', 24, color); word(f'{folder}/minus.png', '-', 24, color); word(f'{folder}/none.png', '-', 24, color, .5)
+    size['TEMP'] = [round(wide(t, 24) + .17 * 24) for t in ('18~',)][0]; digits('uv', 22, WHITE); word('uv/none.png', '-', 22, WHITE, .5); size['UV'] = word('uv/label.png', 'UV', 18, WHITE, .72)
+    for i, c in enumerate(UV): word(f'uv/level{i + 1}.png', 'UV', 18, c)
+    for folder, color, a in (('cell', WHITE, .8), ('cell/low', AMBER, .92)): digits(folder, 18, color, a, gap=.2); word(f'{folder}/percent.png', '%', 18, color, a, gap=.2)
+    for i in range(1, CELLS + 1): save(AMBER if i <= 3 else WHITE, arc(240, 240, 177, 3.6, 191 - 22 * i / CELLS, 22, i / CELLS), f'battery/{i}.png', (200, 408, 280, 424))
+    for name, tint in (('bed', SLEEP), ('heart', PULSE), ('bolt', CHARGE), ('drop', '7FE0FF')):
+        Image.fromarray((mark(name) * 255).astype(np.uint8)).resize((40, 40), Image.LANCZOS).save(OUT + 'x.png'); a = np.asarray(Image.open(OUT + 'x.png')); rgb = np.broadcast_to((col(tint) * 255).astype(np.uint8), (40, 40, 3)); Image.fromarray(np.dstack([rgb, a]), 'RGBA').save(OUT + f'{name}.png', optimize=True)
+    os.remove(OUT + 'x.png'); assert len(icons.SET) == 29
+    for i, make in enumerate(icons.SET):
+        ic = icons.Icon(); make(ic); a = np.asarray(ic.im)[..., 3].max(0); xs = np.where(a > 12)[0]; im = Image.new('RGBA', ic.im.size)
+        if len(xs): im.paste(ic.im.crop((xs[0], 0, xs[-1] + 1, ic.im.height)), ((im.width - (xs[-1] + 1 - xs[0])) // 2, 0))   # centred on what you can see
+        im.convert('RGBa').resize((icons.W, icons.H), Image.LANCZOS).convert('RGBA').save(OUT + f'weather/{i}.png', optimize=True)
+    with open('watchface/size.js', 'w', newline='\n') as f: f.write('// Written by tools/art.py: picture widths in watch pixels\n' + ''.join(f'export const {k} = {json.dumps(v)}\n' for k, v in size.items()))
+def run(job): return job[0](*job[1:])
+if __name__ == '__main__':
+    for d in ('time', 'rest', 'ring', 'small', 'battery', 'weather', 'fonts'): shutil.rmtree(OUT + d, ignore_errors=True)   # the first design's art
+    for f in ('dot.png', 'track.png'): os.path.exists(OUT + f) and os.remove(OUT + f)
+    for d in ('dial', 'ring', 'cover', 'sleep', 'pulse', 'charge', 'hour/rest', 'min/rest', *(f'min/{t}' for t in DIAL), 'date/rest', 'step/rest', 'value', 'temp/rest', 'uv', 'cell/low', 'battery', 'weather'): os.makedirs(OUT + d, exist_ok=True)
+    jobs = [(rest,), *((scene, t) for t in DIAL), *((cover, i) for i in range(STEPS + 1)), *((gauge, (n, t, i)) for n, t in (('sleep', SLEEP), ('pulse', PULSE), ('charge', CHARGE)) for i in range(1, LEVELS + 1))]
+    with ProcessPoolExecutor(5) as pool: list(pool.map(run, jobs))

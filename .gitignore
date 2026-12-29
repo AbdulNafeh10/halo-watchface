@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.zeus*
+install-qr.png
+shots.png
+halo-new.png
+halo-compare.png
