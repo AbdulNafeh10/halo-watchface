@@ -7,9 +7,8 @@ import icons
 from paint import *
 
 OUT = 'assets/xt/'
-LEVELS, STEPS, CELLS = 25, 50, 20          # gauge, step ring and battery positions
-HALF = 17.5                                # degrees kept free each side of six o'clock for the step count
-RING = (240, 240, 230.5, 9, 180 + HALF, 360 - 2 * HALF)
+LEVELS, CELLS = 25, 20                     # gauge and battery positions
+HALF = [round(math.degrees(math.asin((wide(t, 21) / 2 + 17) / 230))) for t in ('0', '00', '000', '0,000', '00,000')]   # degrees kept free each side of six o'clock
 UV = ('6BE896', 'FFD84A', 'FF9F45', 'FF7A6B', 'D59BFF')   # low to extreme
 AOD, AOD2 = 'DADADE', '85858C'
 
@@ -43,23 +42,22 @@ def spacing(style):   # the width of each digit, and how far the second digit of
     return [round(w) for w in ink], [[round(ink[int(a)] + (style['gap'] + close(a, b)) * 118) for b in '0123456789'] for a in '0123456789']
 
 def scene(tone):
-    f = Halo(); f.c = dial(tone); f.band(*RING[:3], 15, *RING[4:], 1, '000000'); f.band(240, 240, 222.6, .8, *RING[4:], 1, WHITE, alpha=.15)
+    f = Halo(); f.c = dial(tone)
     for cx in (122, 240, 358): f.band(cx, 319, 42.5, 7, 225, 270, 1, '000000', alpha=.30)
     f.band(240, 240, 177, 3.6, 169, 22, 1, '000000', alpha=.34)
     im = f.c.reshape(480, S, 480, S, 3).mean((1, 3)); top = np.array([31, 63, 31]); fine = np.random.default_rng(1).random((480, 480, 3)); fine += .5 * (fine - gaussian_filter(fine, (1.2, 1.2, 0)))
     k = np.clip(np.floor(im * top + (fine - fine.min()) / (fine.max() - fine.min())), 0, top).astype(int)   # the watch keeps 16 bit colour, so spread the rounding out here instead of letting it band
     Image.fromarray(np.stack([k[..., 0] << 3 | k[..., 0] >> 2, k[..., 1] << 2 | k[..., 1] >> 4, k[..., 2] << 3 | k[..., 2] >> 2], -1).astype(np.uint8)).save(OUT + f'dial/{tone}.png', optimize=True)
-    a, b = map(col, DIAL[tone][3:]); t = np.clip(((np.degrees(np.arctan2(X - 240, 240 - Y)) - RING[4]) % 360) / RING[5], 0, 1); t = np.where(t >= 1, 0, t)[..., None]
-    end = (np.degrees(np.arctan2(X - 240, 240 - Y)) % 360 < 180) & (Y > 240) & (t[..., 0] == 0); t[end] = 1
-    save(a * (1 - t) + b * t, arc(*RING, 1), f'ring/{tone}.png'); slots(f'min/{tone}', None, THIN, shadow=.26, fade=(WHITE, DIAL[tone][4]))
-def cover(i):   # hides the part of the ring that is not earned yet, leaving a round end
-    whole = arc(*RING[:3], 13, *RING[4:], 1); save('000000', whole * (1 - arc(*RING, i / STEPS)) if i else whole, f'cover/{i}.png')
+    slots(f'min/{tone}', None, THIN, shadow=.26, fade=(WHITE, DIAL[tone][4]))
+def channel(n):   # the groove the step ring runs in, open at the bottom for a step count of n digits
+    run = 180 + HALF[n - 1], 360 - 2 * HALF[n - 1]; dark = arc(240, 240, 230.5, 15, *run, 1) * .30; light = arc(240, 240, 223.4, .8, *run, 1) * .13; both = dark + light * (1 - dark)
+    save(np.broadcast_to((light * (1 - dark) / np.maximum(both, 1e-6))[..., None], (N, N, 3)), both, f'channel/{n}.png')
 def gauge(job):
     name, tint, i = job; save(tint, arc(240, 240, 42.5, 7, 225, 270, max(.004, i / LEVELS)), f'{name}/{i}.png', (192, 192, 288, 288))
 def rest():
     size = {}
     slots('hour', None, BOLD, shadow=.26, fade=(WHITE, 'EEF2F8')); slots('hour/rest', AOD, BOLD)
-    slots('min/rest', AOD, THIN); size |= dict(CELL=CELL, LEAD=LEAD, SPLIT=SPLIT); size['HOUR'], size['HOUR_NEXT'] = spacing(BOLD); size['MINUTE'], size['MINUTE_NEXT'] = spacing(THIN)
+    slots('min/rest', AOD, THIN); size |= dict(HALF=HALF, RING=[[int(c, 16) for c in d[3:]] for d in DIAL.values()], CELL=CELL, LEAD=LEAD, SPLIT=SPLIT); size['HOUR'], size['HOUR_NEXT'] = spacing(BOLD); size['MINUTE'], size['MINUTE_NEXT'] = spacing(THIN)
     Image.new('RGBA', (4, 4)).save(OUT + 'blank.png')
     k = dict(gap=.26); size['DATE'] = {}
     for folder, color, a in (('date', WHITE, .72), ('date/rest', AOD2, 1)):
@@ -78,13 +76,13 @@ def rest():
     os.remove(OUT + 'x.png'); assert len(icons.SET) == 29
     for i, make in enumerate(icons.SET):
         ic = icons.Icon(); make(ic); a = np.asarray(ic.im)[..., 3].max(0); xs = np.where(a > 12)[0]; im = Image.new('RGBA', ic.im.size)
-        if len(xs): im.paste(ic.im.crop((xs[0], 0, xs[-1] + 1, ic.im.height)), ((im.width - (xs[-1] + 1 - xs[0])) // 2, 0))   # centred on what you can see
+        if len(xs): im.paste(ic.im.crop((xs[0], 0, xs[-1] + 1, ic.im.height)), (im.width - (xs[-1] + 1 - xs[0]), 0))   # pushed right, so the gap to the temperature never changes
         im.convert('RGBa').resize((icons.W, icons.H), Image.LANCZOS).convert('RGBA').save(OUT + f'weather/{i}.png', optimize=True)
     with open('watchface/size.js', 'w', newline='\n') as f: f.write('// Written by tools/art.py: picture widths in watch pixels\n' + ''.join(f'export const {k} = {json.dumps(v)}\n' for k, v in size.items()))
 def run(job): return job[0](*job[1:])
 if __name__ == '__main__':
-    for d in ('time', 'rest', 'ring', 'small', 'battery', 'weather', 'fonts'): shutil.rmtree(OUT + d, ignore_errors=True)   # the first design's art
+    for d in ('time', 'rest', 'ring', 'cover', 'small', 'battery', 'weather', 'fonts'): shutil.rmtree(OUT + d, ignore_errors=True)   # the first design's art
     for f in ('dot.png', 'track.png', 'space.png'): os.path.exists(OUT + f) and os.remove(OUT + f)
-    for d in ('dial', 'ring', 'cover', 'sleep', 'pulse', 'charge', 'hour/rest', 'min/rest', *(f'min/{t}' for t in DIAL), 'date/rest', 'step/rest', 'value', 'temp/rest', 'uv', 'cell/low', 'battery', 'weather'): os.makedirs(OUT + d, exist_ok=True)
-    jobs = [(rest,), *((scene, t) for t in DIAL), *((cover, i) for i in range(STEPS + 1)), *((gauge, (n, t, i)) for n, t in (('sleep', SLEEP), ('pulse', PULSE), ('charge', CHARGE)) for i in range(1, LEVELS + 1))]
+    for d in ('dial', 'channel', 'sleep', 'pulse', 'charge', 'hour/rest', 'min/rest', *(f'min/{t}' for t in DIAL), 'date/rest', 'step/rest', 'value', 'temp/rest', 'uv', 'cell/low', 'battery', 'weather'): os.makedirs(OUT + d, exist_ok=True)
+    jobs = [(rest,), *((scene, t) for t in DIAL), *((channel, n) for n in range(1, 6)), *((gauge, (n, t, i)) for n, t in (('sleep', SLEEP), ('pulse', PULSE), ('charge', CHARGE)) for i in range(1, LEVELS + 1))]
     with ProcessPoolExecutor(5) as pool: list(pool.map(run, jobs))

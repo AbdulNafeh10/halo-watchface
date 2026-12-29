@@ -8,8 +8,8 @@
     "cover": ["icon.png"],
     "vender": "halo",
     "version": {
-      "code": 2,
-      "name": "1.0.1"
+      "code": 3,
+      "name": "1.0.2"
     },
     "description": "The time, and everything that matters about your day."
   },

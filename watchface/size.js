@@ -1,4 +1,6 @@
 // Written by tools/art.py: picture widths in watch pixels
+export const HALF = [6, 8, 10, 14, 16]
+export const RING = [[3459500, 14090220], [3842815, 13496319], [16743552, 16768436], [8749311, 15130111]]
 export const CELL = 100
 export const LEAD = 8
 export const SPLIT = 27

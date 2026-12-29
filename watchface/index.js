@@ -1,6 +1,6 @@
 import { align, createWidget, data_type, prop, show_level, widget } from '@zos/ui'
 import { Battery, Sleep, Step, Time, Weather } from '@zos/sensor'
-import { CELL, DATE, HOUR, HOUR_NEXT, LEAD, MINUTE, MINUTE_NEXT, SPLIT, STEP } from './size.js'
+import { CELL, DATE, HALF, HOUR, HOUR_NEXT, LEAD, MINUTE, MINUTE_NEXT, RING, SPLIT, STEP } from './size.js'
 
 const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN']
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC']
@@ -9,6 +9,7 @@ const LOW = 15
 const NORMAL = show_level.ONLY_NORMAL
 const REST = show_level.ONAL_AOD
 const DATE_GAP = 8
+const SHADES = 24
 
 const list = (count, name) => Array.from({ length: count }, (_, i) => name(i))
 const digits = folder => list(10, i => `${folder}/${i}.png`)
@@ -57,6 +58,19 @@ function line(folder, sizes, y, count, show) {
   }
 }
 
+// Zero is twelve o'clock and the watch only draws whole degrees.
+const arc = (color, radius, line_width, show, more = {}) => {
+  const options = { center_x: 240, center_y: 240, radius, line_width, start_angle: 0, end_angle: 1, color, level: 100, corner_flag: 0, show_level: show, ...more }
+  const w = createWidget(widget.ARC_PROGRESS, options)
+  w.draw = change => w.setProperty(prop.MORE, Object.assign(options, change))
+  return w
+}
+// A colour part of the way from one to another.
+const mix = (from, to, part) => [16, 8, 0].reduce((sum, bit) => {
+  const a = (from >> bit) & 255
+  return sum + (Math.round(a + (((to >> bit) & 255) - a) * part) << bit)
+}, 0)
+
 function clock(hours, minutes, show) {
   const options = {
     hour_zero: 0,
@@ -90,19 +104,16 @@ function today() {
   }, {})
 }
 
-// Weather, temperature and UV share one row. A wet day adds a droplet and moves the rest over.
+// Weather, temperature and UV share one row. A wet day ends with a droplet and moves the rest over.
 function sky(night, wet) {
-  let x = wet ? 142 : 152
-  const parts = [level(data_type.WEATHER_CURRENT, list(29, i => `weather/${(night && NIGHT[i]) || i}.png`), x, 44, 48, 40)]
-  if (wet) {
-    parts.push(image('drop.png', x + 42, 45))
-    x += 20
-  }
+  const x = wet ? 0 : 15
+  const parts = [level(data_type.WEATHER_CURRENT, list(29, i => `weather/${(night && NIGHT[i]) || i}.png`), x + 128, 44, 48, 40)]
+  if (wet) parts.push(image('drop.png', 308, 45))
   parts.push(
-    temperature('temp', x + 44, NORMAL),
-    image('uv/label.png', x + 120, 54),
-    level(data_type.UVI, list(5, i => `uv/level${i + 1}.png`), x + 120, 54, 31, 32),
-    value(data_type.UVI, 'uv', x + 156, 50, 60, align.LEFT, { invalid_image: 'uv/none.png' })
+    temperature('temp', x + 175, NORMAL),
+    image('uv/label.png', x + 250, 54),
+    level(data_type.UVI, list(5, i => `uv/level${i + 1}.png`), x + 250, 54, 31, 32),
+    value(data_type.UVI, 'uv', x + 286, 50, 60, align.LEFT, { invalid_image: 'uv/none.png' })
   )
   return parts
 }
@@ -135,9 +146,16 @@ WatchFace({
     createWidget(widget.FILL_RECT, { x: 0, y: 0, w: 480, h: 480, color: 0x000000 })
     const dial = image('dial/day.png', 0, 0)
 
-    // The full ring lies underneath; a black cover hides what has not been walked yet.
-    const ring = image('ring/day.png', 0, 0)
-    const cover = step ? image('cover/0.png', 0, 0) : level(data_type.STEP, list(51, i => `cover/${i}.png`), 0, 0, 480, 480)
+    // Short arcs laid end to end, the last steps at the bottom, blend from one colour to the other.
+    const channel = image('channel/5.png', 0, 0)
+    const ring = step ? list(SHADES, () => arc(0, 230, 9, NORMAL)) : []
+    const quiet = [arc(0x26262b, 232, 1, REST), arc(0x6e6e76, 232, 1, REST)]
+    if (!step) {
+      const all = { start_angle: HALF[4] - 180, end_angle: 180 - HALF[4], type: data_type.STEP }
+      attempt(() => arc(RING[1][0], 230, 9, NORMAL, all))
+      quiet[0].draw({ start_angle: all.start_angle, end_angle: all.end_angle })
+      visible(quiet[1], false)
+    }
     const counts = step
       ? [line('step', STEP, 436, 6, NORMAL), line('step/rest', STEP, 436, 6, REST)]
       : [value(data_type.STEP, 'step', 180, 436, 120, align.CENTER_H), value(data_type.STEP, 'step/rest', 180, 436, 120, align.CENTER_H, { show_level: REST })]
@@ -161,6 +179,8 @@ WatchFace({
 
     let placed = ''
     let look = ''
+    let shade = 1
+    let drawn = ''
     let sun = {}
 
     const paint = () => {
@@ -175,7 +195,7 @@ WatchFace({
       if (next === look) return
       look = next
       dial.setProperty(prop.SRC, `dial/${TONES[tone]}.png`)
-      ring.setProperty(prop.SRC, `ring/${TONES[tone]}.png`)
+      shade = tone
       clocks.forEach((c, i) => visible(c, i === tone))
       skies.forEach((parts, i) => parts.forEach(w => visible(w, i === (dark ? 2 : 0) + (wet ? 1 : 0))))
     }
@@ -201,13 +221,32 @@ WatchFace({
       const words = [DAYS[time.getDay() - 1], DATE_GAP, ...String(time.getDate()), DATE_GAP, MONTHS[time.getMonth() - 1]]
       dates.forEach(show => show(words))
       paint()
+      walk()
     }
     const walk = () => {
       if (!step) return
       const count = step.getCurrent()
       const part = Math.min(1, count / (attempt(() => step.getTarget(), 0) || 10000))
-      cover.setProperty(prop.SRC, `cover/${count > 0 ? Math.max(1, Math.floor(part * 50)) : 0}.png`)
       const text = [...String(count)]
+      const digits = Math.min(5, text.length)
+      const start = HALF[digits - 1] - 180
+      const sweep = count > 0 ? Math.max(1, Math.round(-2 * start * part)) : 0
+      const next = [digits, sweep, shade].join()
+      if (next !== drawn) {
+        drawn = next
+        const [first, last] = RING[shade]
+        channel.setProperty(prop.SRC, `channel/${digits}.png`)
+        const used = Math.min(SHADES, Math.ceil(sweep / 3))
+        ring.forEach((w, i) => {
+          visible(w, i < used)
+          if (i >= used) return
+          const at = n => start + Math.round(sweep * n / used)
+          w.draw({ start_angle: at(used - i - 1), end_angle: at(used - i), color: mix(first, last, used > 1 ? 1 - i / (used - 1) : .5) })
+        })
+        quiet[0].draw({ start_angle: start, end_angle: -start })
+        visible(quiet[1], sweep > 0)
+        if (sweep > 0) quiet[1].draw({ start_angle: start, end_angle: start + sweep })
+      }
       if (text.length > 3) text.splice(-3, 0, 'comma')
       counts.forEach(show => show(text))
     }
@@ -224,7 +263,6 @@ WatchFace({
     const refresh = () => {
       sun = today()
       tick()
-      walk()
       rested()
       power()
     }
