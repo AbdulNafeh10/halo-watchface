@@ -1,5 +1,5 @@
 import { align, createWidget, data_type, prop, show_level, widget } from '@zos/ui'
-import { Battery, Sleep, Step, Time, Weather } from '@zos/sensor'
+import { Battery, Sleep, Step, Time, TIME_HOUR_FORMAT_12, Weather } from '@zos/sensor'
 import { CELL, DATE, HALF, HOUR, HOUR_NEXT, LEAD, MINUTE, MINUTE_NEXT, RING, SPLIT, STEP } from './size.js'
 
 const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN']
@@ -60,7 +60,7 @@ function line(folder, sizes, y, count, show) {
 
 // Zero is twelve o'clock and the watch only draws whole degrees.
 const arc = (color, radius, line_width, show, more = {}) => {
-  const options = { center_x: 240, center_y: 240, radius, line_width, start_angle: 0, end_angle: 1, color, level: 100, corner_flag: 0, show_level: show, ...more }
+  const options = { center_x: 240, center_y: 240, radius, line_width, start_angle: 0, end_angle: 1, color, level: 100, corner_flag: 3, show_level: show, ...more }
   const w = createWidget(widget.ARC_PROGRESS, options)
   w.draw = change => w.setProperty(prop.MORE, Object.assign(options, change))
   return w
@@ -70,6 +70,23 @@ const mix = (from, to, part) => [16, 8, 0].reduce((sum, bit) => {
   const a = (from >> bit) & 255
   return sum + (Math.round(a + (((to >> bit) & 255) - a) * part) << bit)
 }, 0)
+
+// Where the clock's digits go. The watch gives every digit the same slot, so each pair gets its own gap.
+function fitted([a, b], [c, d]) {
+  const hours = b ? HOUR_NEXT[a][b] + HOUR[b] : HOUR[a]
+  const x = Math.round(240 - (hours + SPLIT + MINUTE_NEXT[c][d] + MINUTE[d]) / 2)
+  return {
+    hour_startX: x - LEAD,
+    hour_space: b ? HOUR_NEXT[a][b] - CELL : 0,
+    minute_startX: x + hours + SPLIT - LEAD,
+    minute_space: MINUTE_NEXT[c][d] - CELL
+  }
+}
+// Always-on keeps one fixed gap, because the digits can change there before this code gets to run.
+const steady = hour => {
+  const x = 138 - 48 * hour.length
+  return { hour_startX: x, hour_space: -4, minute_startX: x + 96 * hour.length + 8, minute_space: -4 }
+}
 
 function clock(hours, minutes, show) {
   const options = {
@@ -146,9 +163,14 @@ WatchFace({
     createWidget(widget.FILL_RECT, { x: 0, y: 0, w: 480, h: 480, color: 0x000000 })
     const dial = image('dial/day.png', 0, 0)
 
-    // Short arcs laid end to end, the last steps at the bottom, blend from one colour to the other.
+    // Short arcs laid end to end blend from one colour to the other. The watch cuts them off flat, so dots round the ends.
     const channel = image('channel/5.png', 0, 0)
     const ring = step ? list(SHADES, () => arc(0, 230, 9, NORMAL)) : []
+    const caps = step ? ['first', 'last'].map(() => image('blank.png', 0, 0, NORMAL, { w: 12, h: 12 })) : []
+    const cap = (w, name, angle) => {
+      const [x, y] = [Math.sin, a => -Math.cos(a)].map(f => Math.round((240 + 230 * f(angle * Math.PI / 180)) * 2))
+      w.setProperty(prop.MORE, { x: (x >> 1) - 6, y: (y >> 1) - 6, w: 12, h: 12, src: `cap/${TONES[shade]}/${name}${x & 1}${y & 1}.png` })
+    }
     const quiet = [arc(0x26262b, 232, 1, REST), arc(0x6e6e76, 232, 1, REST)]
     if (!step) {
       const all = { start_angle: HALF[4] - 180, end_angle: 180 - HALF[4], type: data_type.STEP }
@@ -199,25 +221,28 @@ WatchFace({
       clocks.forEach((c, i) => visible(c, i === tone))
       skies.forEach((parts, i) => parts.forEach(w => visible(w, i === (dark ? 2 : 0) + (wet ? 1 : 0))))
     }
-    const tick = () => {
-      // The watch gives every digit the same slot, so each pair gets its own gap and the row is centred again.
-      const hour = String(time.getFormatHour())
-      const minute = String(time.getMinutes()).padStart(2, '0')
-      if (hour + minute !== placed) {
-        placed = hour + minute
-        const [a, b] = hour
-        const [c, d] = minute
-        const hours = b ? HOUR_NEXT[a][b] + HOUR[b] : HOUR[a]
-        const minutes = MINUTE_NEXT[c][d] + MINUTE[d]
-        const x = Math.round(240 - (hours + SPLIT + minutes) / 2)
-        const spot = {
-          hour_startX: x - LEAD,
-          hour_space: b ? HOUR_NEXT[a][b] - CELL : 0,
-          minute_startX: x + hours + SPLIT - LEAD,
-          minute_space: MINUTE_NEXT[c][d] - CELL
-        }
-        ;[...clocks, rest].forEach(w => w.place(spot))
-      }
+    // The watch swaps the digits by itself, so the gaps for the next minute go in just before it does.
+    const place = ahead => {
+      const at = time.getHours() * 60 + time.getMinutes() + (ahead ? 1 : 0)
+      const twelve = attempt(() => time.getHourFormat() === TIME_HOUR_FORMAT_12, false)
+      const h = Math.floor(at / 60) % 24
+      const hour = String(twelve ? h % 12 || 12 : h)
+      const minute = String(at % 60).padStart(2, '0')
+      if (hour + minute === placed) return
+      placed = hour + minute
+      const spot = fitted(hour, minute)
+      clocks.forEach(w => w.place(spot))
+      rest.place(steady(hour))
+    }
+    let timer = 0
+    const follow = () => {
+      clearTimeout(timer)
+      const left = 60000 - Date.now() % 60000
+      place(left <= 120)
+      timer = setTimeout(follow, left <= 120 ? left + 50 : Math.min(1000, left - 80))
+    }
+    const tick = ahead => {
+      place(ahead)
       const words = [DAYS[time.getDay() - 1], DATE_GAP, ...String(time.getDate()), DATE_GAP, MONTHS[time.getMonth() - 1]]
       dates.forEach(show => show(words))
       paint()
@@ -236,13 +261,18 @@ WatchFace({
         drawn = next
         const [first, last] = RING[shade]
         channel.setProperty(prop.SRC, `channel/${digits}.png`)
-        const used = Math.min(SHADES, Math.ceil(sweep / 3))
+        const used = Math.min(SHADES, sweep)
         ring.forEach((w, i) => {
           visible(w, i < used)
           if (i >= used) return
           const at = n => start + Math.round(sweep * n / used)
-          w.draw({ start_angle: at(used - i - 1), end_angle: at(used - i), color: mix(first, last, used > 1 ? 1 - i / (used - 1) : .5) })
+          w.draw({ start_angle: Math.max(start, at(used - i - 1) - 1), end_angle: at(used - i), color: mix(first, last, 1 - (i + .5) / used) })
         })
+        caps.forEach(w => visible(w, sweep > 0))
+        if (sweep > 0) {
+          cap(caps[0], 'first', start)
+          cap(caps[1], 'last', start + sweep)
+        }
         quiet[0].draw({ start_angle: start, end_angle: -start })
         visible(quiet[1], sweep > 0)
         if (sweep > 0) quiet[1].draw({ start_angle: start, end_angle: start + sweep })
@@ -261,16 +291,18 @@ WatchFace({
     }
     const power = () => cells.forEach((w, i) => visible(w, (battery.getCurrent() <= LOW) === (i === 1)))
     const refresh = () => {
+      attempt(follow)
       sun = today()
-      tick()
+      tick(false)
       rested()
       power()
     }
 
-    time.onPerMinute(tick)
+    // The end of a minute can be announced while the clock still reads the old one.
+    time.onPerMinute(() => tick(time.getSeconds() >= 59))
     battery.onChange(power)
     if (step) step.onChange(walk)
-    createWidget(widget.WIDGET_DELEGATE, { resume_call: refresh })
+    createWidget(widget.WIDGET_DELEGATE, { resume_call: refresh, pause_call: () => attempt(() => clearTimeout(timer)) })
     refresh()
   }
 })
