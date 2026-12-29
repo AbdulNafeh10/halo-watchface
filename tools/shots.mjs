@@ -42,9 +42,10 @@ const looks = [
   run({ hour: 13, minute: 11, twelve: true, date: 11, month: 7, steps: 640, temp: 41, uv: 11, sky: 3, forecast: 3, heart: 131, sleep: 9, charge: 5, battery: 5 }),
   run({ hour: 0, minute: 0, day: 7, date: 1, steps: 0, sleep: 0, heart: null, temp: null, uv: null, sky: null, charge: null, offline: true, battery: 16 }),
   run({ old: true, charge: null }),
-  run({ hour: 19, minute: 14, twelve: true, steps: 1600, goal: 7000, heart: 82, temp: 46, uv: 0, sky: 7, forecast: 7, battery: 54, sleep: 76, charge: 57 }),
+  run({ hour: 19, minute: 14, twelve: true, steps: 1600, goal: 8000, heart: 82, temp: 46, uv: 0, sky: 7, forecast: 7, battery: 54, sleep: 76, charge: 57 }),
   run({ hour: 11, minute: 11, steps: 11111, heart: 111, temp: 11, sleep: 71, charge: 11, battery: 11 }),
   run({ rest: true }),
+  run({ rest: true, hour: 20, minute: 8, steps: 28888 }),
   run({ rest: true, hour: 21, minute: 59, next: { hour: 22, minute: 0 }, steps: 28888, temp: -12 })
 ]
 // Every minute of the day, in 12 and 24 hour time, shows one clock and one weather row. shots.py measures the clocks.

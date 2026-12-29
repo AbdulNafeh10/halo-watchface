@@ -10,9 +10,14 @@ for s in shots:
     share = {'STEP': min(1, s['steps'] / s['goal']), 'HEART': ((s['heart'] or 40) - 40) / 150, 'BATTERY': s['battery'] / 100, 'BIO_CHARGE': (s['charge'] or 0) / 100}
     def put(src, x, y):
         p = picture(src); im.alpha_composite(p, (round(x), round(y))); return p.width
+    def sweep(w):   # an arc with round ends
+        a, b = w['start_angle'], w['end_angle']; b = a + (b - a) * share[w['type']] if 'type' in w else b; y, x = np.mgrid[0:480, 0:480] - 239.5; at = (np.degrees(np.arctan2(x, -y)) - a) % 360; r = w['radius']; d = abs(np.hypot(x, y) - r)
+        for t in (a, b): d = np.where(at <= b - a, d, np.where(t == a, np.inf, d)); q = np.radians(t); d = np.minimum(d, np.hypot(x - r * math.sin(q), y + r * math.cos(q)))
+        k = np.clip(w['line_width'] / 2 + .5 - d, 0, 1); c = np.zeros((480, 480, 4), np.uint8); c[..., :3] = [w['color'] >> 16, w['color'] >> 8 & 255, w['color'] & 255]; c[..., 3] = k * 255; im.alpha_composite(Image.fromarray(c, 'RGBA'))
     for w in s['drawn']:
         kind = w['kind']
         if not w['visible'] or w.get('show_level') and w['show_level'] != ('ONAL_AOD' if rest else 'ONLY_NORMAL'): continue
+        if kind == 'ARC_PROGRESS': assert w['end_angle'] - w['start_angle'] <= 360 and w['end_angle'] <= 360 and all(isinstance(w[k], int) for k in ('start_angle', 'end_angle', 'color')), w; sweep(w)
         if kind == 'IMG': put(w['src'], w['x'], w['y'])
         if kind == 'IMG_LEVEL' and live[w['type']] is not None:
             n = w['image_length']; t = w['type']
@@ -42,6 +47,6 @@ for hour, minute, hx, hs, mx, ms in json.load(open('dist/clocks.json')):
     assert abs(off) <= 1 and 26 <= split <= 28 and all(3 <= g <= 18 for g in gaps) and spots[-1][1] - spots[0][0] <= 402, (hour, minute, spots)
 print('2880 clocks: off centre at most', max(map(abs, offs)), 'px, digit gaps', sorted(int(g) for g in seen), 'hour to minute', sorted(splits))
 mask = Image.new('L', (1920, 1920)); ImageDraw.Draw(mask).ellipse((0, 0, 1919, 1919), fill=255); mask = mask.resize((480, 480))
-sheet = Image.new('RGB', (6 * 500 + 20, 1020), (24, 24, 27))
-for i, f in enumerate(faces): sheet.paste(f.convert('RGB'), (20 + i % 6 * 500, 20 + i // 6 * 500), mask)
+sheet = Image.new('RGB', (7 * 500 + 20, 1020), (24, 24, 27))
+for i, f in enumerate(faces): sheet.paste(f.convert('RGB'), (20 + i % 7 * 500, 20 + i // 7 * 500), mask)
 sheet.save('shots.png')
