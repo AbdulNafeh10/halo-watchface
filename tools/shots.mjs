@@ -42,18 +42,20 @@ const looks = [
   run({ hour: 13, minute: 11, twelve: true, date: 11, month: 7, steps: 640, temp: 41, uv: 11, sky: 3, forecast: 3, heart: 131, sleep: 9, charge: 5, battery: 5 }),
   run({ hour: 0, minute: 0, day: 7, date: 1, steps: 0, sleep: 0, heart: null, temp: null, uv: null, sky: null, charge: null, offline: true, battery: 16 }),
   run({ old: true, charge: null }),
+  run({ hour: 19, minute: 14, twelve: true, steps: 1600, goal: 7000, heart: 82, temp: 46, uv: 0, sky: 7, forecast: 7, battery: 54, sleep: 76, charge: 57 }),
+  run({ hour: 11, minute: 11, steps: 11111, heart: 111, temp: 11, sleep: 71, charge: 11, battery: 11 }),
   run({ rest: true }),
   run({ rest: true, hour: 21, minute: 59, next: { hour: 22, minute: 0 }, steps: 28888, temp: -12 })
 ]
-// Every minute of the day must fit, stay centred and show exactly one clock and one weather row.
-const size = new Function(readFileSync('watchface/size.js', 'utf8').replace(/^export /gm, '') + '; return { HOUR, MINUTE, SPACE }')()
-for (let m = 0; m < 1440; m++) {
-  const { drawn, hour, minute } = run({ hour: Math.floor(m / 60), minute: m % 60, twelve: m % 2 === 1 })
+// Every minute of the day, in 12 and 24 hour time, shows one clock and one weather row. shots.py measures the clocks.
+const clocks = []
+for (let m = 0; m < 2880; m++) {
+  const { drawn, hour, minute, twelve } = run({ hour: Math.floor(m / 60) % 24, minute: m % 60, twelve: m >= 1440 })
   const all = drawn.filter(w => w.kind === 'IMG_TIME'), shown = all.filter(w => w.visible && w.show_level === 'ONLY_NORMAL')
-  const text = [String(m % 2 ? hour % 12 || 12 : hour), String(minute).padStart(2, '0')]
-  const width = [...text[0]].reduce((a, c) => a + size.HOUR[c], size.SPACE) + [...text[1]].reduce((a, c) => a + size.MINUTE[c], 0)
-  if (shown.length !== 1 || new Set(all.map(w => w.hour_startX)).size !== 1 || Math.abs(all[0].hour_startX + width / 2 - 240) > .5 || width > 402) throw Error(`Clock wrong at ${text.join(':')}`)
-  if (drawn.filter(w => w.type === 'WEATHER_CURRENT' && w.kind === 'IMG_LEVEL' && w.visible).length !== 1) throw Error('Weather rows at ' + text)
+  const spots = all.map(w => [w.hour_startX, w.hour_space, w.minute_startX, w.minute_space])
+  if (shown.length !== 1 || new Set(spots.map(String)).size !== 1) throw Error(`Clocks disagree at ${hour}:${minute}`)
+  if (drawn.filter(w => w.type === 'WEATHER_CURRENT' && w.kind === 'IMG_LEVEL' && w.visible).length !== 1) throw Error(`Weather rows at ${hour}:${minute}`)
+  clocks.push([String(twelve ? hour % 12 || 12 : hour), String(minute).padStart(2, '0'), ...spots[0]])
 }
+writeFileSync('dist/clocks.json', JSON.stringify(clocks))
 writeFileSync('dist/shots.json', JSON.stringify(looks))
-console.log('1440 minutes checked')

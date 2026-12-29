@@ -21,19 +21,27 @@ for s in shots:
         if kind == 'TEXT_IMG':
             v = w['text'] if 'text' in w else live[w['type']]
             srcs = [w['invalid_image']] if v is None else [w['negative_image'] if c == '-' else w['font_array'][int(c)] for c in str(v)] + ([w['unit_en']] if 'unit_en' in w else [])
-            total = sum(picture(p).width for p in srcs); assert total <= w['w'], (w, v, total)
+            step = lambda p: picture(w['font_array'][0] if p in w['font_array'] else p).width   # seen on the watch: all digits move on by the width of the first
+            total = sum(map(step, srcs)); assert total <= w['w'], (w, v, total)
             x = w['x'] + {'LEFT': 0, 'RIGHT': w['w'] - total, 'CENTER_H': (w['w'] - total) / 2}[w['align_h']]
-            for p in srcs: x += put(p, x, w['y'])
+            for p in srcs: put(p, x, w['y']); x += step(p)
         if kind == 'IMG_TIME':
-            x = w['hour_startX']; h = s['hour'] % 12 or 12 if s.get('twelve') else s['hour']
-            for c in str(h): x += put(w['hour_array'][int(c)], x, w['hour_startY'])
-            x += put(w['hour_unit_en'], x, w['hour_startY'])
-            for c in f"{s['minute']:02}": x += put(w['minute_array'][int(c)], x, w['hour_startY'])
+            h = s['hour'] % 12 or 12 if s.get('twelve') else s['hour']
+            for part, text in (('hour', str(h)), ('minute', f"{s['minute']:02}")):
+                for i, c in enumerate(text): put(w[part + '_array'][int(c)], w[part + '_startX'] + i * (picture(w[part + '_array'][0]).width + w[part + '_space']), w[part + '_startY'])
     a = np.asarray(im.convert('RGB')); lit = 100 * (a.max(2) > 12).mean()
     if rest: print('always-on lit %.1f%%' % lit); assert lit < 10
     faces.append(im)
 faces[0].resize((240, 240), Image.LANCZOS).save(A + 'icon.png'); faces[0].convert('RGB').save('dist/one.png')
+ink = {f + c: (lambda x: (x[0], x[-1] + 1))(np.where((np.asarray(picture(f'{f}/{c}.png'))[..., 3] > 127).any(0))[0]) for f in ('hour/rest', 'min/rest') for c in '0123456789'}
+seen = set(); splits = set(); offs = []
+for hour, minute, hx, hs, mx, ms in json.load(open('dist/clocks.json')):
+    spots = [(x + i * (picture(f + '/0.png').width + space) + ink[f + c][0], x + i * (picture(f + '/0.png').width + space) + ink[f + c][1]) for f, text, x, space in (('hour/rest', hour, hx, hs), ('min/rest', minute, mx, ms)) for i, c in enumerate(text)]
+    gaps = [b[0] - a[1] for a, b in zip(spots, spots[1:])]; split = gaps.pop(len(hour) - 1); seen.update(gaps)
+    off = (spots[0][0] + spots[-1][1]) / 2 - 240; offs.append(off); splits.add(int(split))
+    assert abs(off) <= 1 and 26 <= split <= 28 and all(3 <= g <= 18 for g in gaps) and spots[-1][1] - spots[0][0] <= 402, (hour, minute, spots)
+print('2880 clocks: off centre at most', max(map(abs, offs)), 'px, digit gaps', sorted(int(g) for g in seen), 'hour to minute', sorted(splits))
 mask = Image.new('L', (1920, 1920)); ImageDraw.Draw(mask).ellipse((0, 0, 1919, 1919), fill=255); mask = mask.resize((480, 480))
-sheet = Image.new('RGB', (5 * 500 + 20, 1020), (24, 24, 27))
-for i, f in enumerate(faces): sheet.paste(f.convert('RGB'), (20 + i % 5 * 500, 20 + i // 5 * 500), mask)
+sheet = Image.new('RGB', (6 * 500 + 20, 1020), (24, 24, 27))
+for i, f in enumerate(faces): sheet.paste(f.convert('RGB'), (20 + i % 6 * 500, 20 + i // 6 * 500), mask)
 sheet.save('shots.png')
