@@ -1,6 +1,6 @@
 import { align, createWidget, data_type, prop, show_level, widget } from '@zos/ui'
-import { Battery, Sleep, Step, Time, TIME_HOUR_FORMAT_12, Weather } from '@zos/sensor'
-import { CELL, DATE, HALF, HOUR, HOUR_NEXT, LEAD, MINUTE, MINUTE_NEXT, RING, SPLIT, STEP } from './size.js'
+import { Battery, Sleep, Step, Time, Weather } from '@zos/sensor'
+import { CELL, DATE, HALF, RING, SPLIT, STEP } from './size.js'
 
 const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN']
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC']
@@ -71,61 +71,30 @@ const mix = (from, to, part) => [16, 8, 0].reduce((sum, bit) => {
   return sum + (Math.round(a + (((to >> bit) & 255) - a) * part) << bit)
 }, 0)
 
-// Where the clock's digits go. The watch gives every digit the same slot, so each pair gets its own gap.
-function fitted([a, b], [c, d]) {
-  const hours = b ? HOUR_NEXT[a][b] + HOUR[b] : HOUR[a]
-  const x = Math.round(240 - (hours + SPLIT + MINUTE_NEXT[c][d] + MINUTE[d]) / 2)
-  return {
-    hour_startX: x - LEAD,
-    hour_space: b ? HOUR_NEXT[a][b] - CELL : 0,
-    minute_startX: x + hours + SPLIT - LEAD,
-    minute_space: MINUTE_NEXT[c][d] - CELL
-  }
-}
-// Room for two times at once, for the moment one turns into the other.
-function between(from, to) {
-  const a = fitted(...from)
-  const b = fitted(...to)
-  const spaces = [[from, a], [to, b]].filter(([time]) => time[0].length > 1).map(([, spot]) => spot.hour_space)
-  return {
-    hour_startX: b.hour_startX,
-    hour_space: spaces.length ? Math.max(...spaces) : 0,
-    minute_startX: b.hour_startX + Math.max(a.minute_startX - a.hour_startX, b.minute_startX - b.hour_startX),
-    minute_space: Math.max(a.minute_space, b.minute_space)
-  }
-}
-// Always-on keeps one fixed gap, because the digits can change there before this code gets to run.
-const steady = hour => {
-  const x = 138 - 48 * hour.length
-  return { hour_startX: x, hour_space: -4, minute_startX: x + 96 * hour.length + 8, minute_space: -4 }
-}
-
-// While the screen is off the digits move on alone, so every slot gets room for the widest one until the next wake.
-const roomy = hour => {
-  const long = hour.length > 1 || hour >= 7
-  const x = long ? 47 : 96
-  return { hour_startX: x - LEAD, hour_space: -2, minute_startX: x + (long ? 98 : 0) + 84 + SPLIT - LEAD, minute_space: -4 }
-}
+// The watch lays out the whole clock by itself, with minutes following hours, so it is right even when this
+// code is asleep. All that is left to do here is slide it to the middle for one or two digit hours.
+const middle = hour => Math.round(240 - ((hour.length + 2) * CELL + SPLIT) / 2) - (hour[0] === '1' ? 10 : 0)
 
 function clock(hours, minutes, show) {
   const options = {
     hour_zero: 0,
-    hour_startX: 60,
+    hour_startX: middle('10'),
     hour_startY: 124,
     hour_array: digits(hours),
     hour_space: 0,
     hour_align: align.LEFT,
+    hour_unit_sc: 'space.png',
+    hour_unit_tc: 'space.png',
+    hour_unit_en: 'space.png',
     minute_zero: 1,
-    minute_follow: 0,
-    minute_startX: 250,
-    minute_startY: 124,
+    minute_follow: 1,
     minute_array: digits(minutes),
     minute_space: 0,
     minute_align: align.LEFT,
     show_level: show
   }
   const w = createWidget(widget.IMG_TIME, options)
-  w.place = spot => w.setProperty(prop.MORE, { ...options, ...spot })
+  w.slide = x => w.setProperty(prop.MORE, { ...options, hour_startX: x })
   return w
 }
 
@@ -218,7 +187,7 @@ WatchFace({
     const cells = ['cell', 'cell/low'].map(folder =>
       value(data_type.BATTERY, folder, 180, 379, 120, align.CENTER_H, unit(`${folder}/percent.png`)))
 
-    let placed = ''
+    let start = 0
     let look = ''
     let shade = 1
     let drawn = ''
@@ -240,33 +209,12 @@ WatchFace({
       clocks.forEach((c, i) => visible(c, i === tone))
       skies.forEach((parts, i) => parts.forEach(w => visible(w, i === (dark ? 2 : 0) + (wet ? 1 : 0))))
     }
-    // The watch swaps the digits by itself. Just before it does, the gaps open up enough for both times.
-    const place = ahead => {
-      const now = time.getHours() * 60 + time.getMinutes()
-      const reads = time.getFormatHour()
-      const twelve = reads !== time.getHours() || attempt(() => time.getHourFormat() === TIME_HOUR_FORMAT_12, false)
-      const text = at => {
-        const h = Math.floor(at / 60) % 24
-        return [String(twelve ? h % 12 || 12 : h), String(at % 60).padStart(2, '0')]
+    const tick = () => {
+      const x = middle(String(time.getFormatHour()))
+      if (x !== start) {
+        start = x
+        ;[...clocks, rest].forEach(w => w.slide(x))
       }
-      const shown = [String(reads), text(now)[1]]
-      const next = [...shown, ahead].join()
-      if (next === placed) return
-      placed = next
-      const spot = ahead ? between(shown, text(now + 1)) : fitted(...shown)
-      clocks.forEach(w => w.place(spot))
-      rest.place(steady(ahead ? text(now + 1)[0] : shown[0]))
-    }
-    let timer = 0
-    const follow = () => {
-      clearTimeout(timer)
-      const left = 60000 - Date.now() % 60000
-      if (left <= 120) place(true)
-      else tick(false)
-      timer = setTimeout(follow, left <= 120 ? left + 50 : Math.min(5000, left - 80))
-    }
-    const tick = ahead => {
-      place(ahead)
       const words = [DAYS[time.getDay() - 1], DATE_GAP, ...String(time.getDate()), DATE_GAP, MONTHS[time.getMonth() - 1]]
       dates.forEach(show => show(words))
       attempt(paint)
@@ -318,9 +266,10 @@ WatchFace({
       const low = attempt(() => battery.getCurrent(), 100) <= LOW
       cells.forEach((w, i) => visible(w, low === (i === 1)))
     }
+    let fresh = 0
     const refresh = () => {
-      attempt(follow)
-      tick(Date.now() % 60000 >= 59880)
+      fresh = Date.now()
+      attempt(tick)
       attempt(() => { sun = today(weather) })
       attempt(paint)
       attempt(walk)
@@ -328,18 +277,13 @@ WatchFace({
       attempt(power)
     }
 
-    const off = () => {
-      attempt(() => clearTimeout(timer))
-      placed = ''
-      const spot = roomy(String(attempt(() => time.getFormatHour(), 12)))
-      clocks.forEach(w => w.place(spot))
-    }
-
-    // The end of a minute can be announced while the clock still reads the old one.
-    time.onPerMinute(() => tick(time.getSeconds() >= 59))
-    attempt(() => battery.onChange(power))
-    if (step) step.onChange(walk)
-    createWidget(widget.WIDGET_DELEGATE, { resume_call: refresh, pause_call: off })
+    // Waking is not always announced, so anything that stirs the face brings it up to date.
+    const stir = () => Math.abs(Date.now() - fresh) > 600000 ? refresh() : attempt(tick)
+    time.onPerMinute(stir)
+    attempt(() => setInterval(stir, 5000))
+    attempt(() => battery.onChange(() => { attempt(power); stir() }))
+    if (step) attempt(() => step.onChange(stir))
+    createWidget(widget.WIDGET_DELEGATE, { resume_call: refresh })
     refresh()
   }
 })
