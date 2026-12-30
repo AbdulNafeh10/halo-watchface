@@ -27,17 +27,9 @@ function run(live) {
       return { forecastData: { data: [{ index: s.forecast }] }, tideData: { data: [{ sunrise: { hour: 7, minute: 5 }, sunset: { hour: 17, minute: 10 } }] } }
     }
   }
-  const args = { align: names, prop: names, show_level: names, widget: names, data_type: names, createWidget, Time, TIME_HOUR_FORMAT_12: 0, Date: { now: () => s.ms || 0 }, setTimeout: (f, ms) => { s.timer = f; s.wait = ms; return 1 }, clearTimeout() {}, Battery, Weather, Step, Sleep, WatchFace: f => f.build() }
+  const args = { align: names, prop: names, show_level: names, widget: names, data_type: names, createWidget, Time, Date: { now: () => s.ms || 0 }, setInterval() {}, Battery, Weather, Step, Sleep, WatchFace: f => f.build() }
   new Function(...Object.keys(args), source)(...Object.values(args))
   if (s.next) { Object.assign(s, s.next); s.minuteCall() }   // a minute later, without a fresh start
-  if (s.flip) {   // play a whole minute; the watch changes the digits exactly on the minute, before any of the face's code
-    while (s.ms + s.wait < 60000) { s.ms += s.wait; s.timer() }
-    s.late = 60000 - s.ms
-    s.minuteCall()   // announced early, while the clock still reads the old minute
-    s.minute = (s.minute + 1) % 60; if (!s.minute) s.hour = (s.hour + 1) % 24
-    s.ms = 0; s.timer()
-    s.atCall = drawn.filter(w => w.kind === 'IMG_TIME').map(w => ({ ...w }))
-  }
   return { ...s, drawn }
 }
 mkdirSync('dist', { recursive: true })
@@ -61,16 +53,11 @@ const looks = [
 const clocks = []
 for (let m = 0; m < 2880; m++) {
   const hour = Math.floor(m / 60) % 24, minute = m % 60, twelve = m >= 1440
-  const { drawn, atCall, late } = run({ flip: true, ms: 1234, hour, minute, twelve })
+  const { drawn } = run({ hour, minute, twelve })
   const all = drawn.filter(w => w.kind === 'IMG_TIME'), shown = all.filter(w => w.visible && w.show_level === 'ONLY_NORMAL')
-  const where = list => list.map(w => [w.hour_startX, w.hour_space, w.minute_startX, w.minute_space])
-  const next = run({ hour: Math.floor((m + 1) / 60) % 24, minute: (m + 1) % 60, twelve })
-  const right = String(where(next.drawn.filter(w => w.kind === 'IMG_TIME')))
-  if (String(where(atCall)) !== right || late > 120) throw Error(`Late spacing after ${hour}:${minute}`)
-  const start = run({ hour, minute, twelve }).drawn.filter(w => w.kind === 'IMG_TIME'), spots = where(start.filter(w => w.show_level === 'ONLY_NORMAL')), calm = where(start.filter(w => w.show_level !== 'ONLY_NORMAL'))[0]
-  if (shown.length !== 1 || new Set(spots.map(String)).size !== 1) throw Error(`Clocks disagree at ${hour}:${minute}`)
+  if (shown.length !== 1 || new Set(all.map(w => w.hour_startX)).size !== 1) throw Error(`Clocks disagree at ${hour}:${minute}`)
   if (drawn.filter(w => w.type === 'WEATHER_CURRENT' && w.kind === 'IMG_LEVEL' && w.visible).length !== 1) throw Error(`Weather rows at ${hour}:${minute}`)
-  clocks.push([String(twelve ? hour % 12 || 12 : hour), String(minute).padStart(2, '0'), ...spots[0], ...calm])
+  clocks.push([String(twelve ? hour % 12 || 12 : hour), String(minute).padStart(2, '0'), all[0].hour_startX])
 }
 writeFileSync('dist/clocks.json', JSON.stringify(clocks))
 writeFileSync('dist/shots.json', JSON.stringify(looks))

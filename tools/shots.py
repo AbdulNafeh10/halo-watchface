@@ -31,22 +31,27 @@ for s in shots:
             for p in srcs: put(p, x, w['y']); x += step(p)
         if kind == 'IMG_TIME':
             h = s['hour'] % 12 or 12 if s.get('twelve') else s['hour']
-            for part, text in (('hour', str(h)), ('minute', f"{s['minute']:02}")):
-                for i, c in enumerate(text): put(w[part + '_array'][int(c)], w[part + '_startX'] + i * (picture(w[part + '_array'][0]).width + w[part + '_space']), w[part + '_startY'])
+            x = w['hour_startX']   # as measured on the watch: every digit moves on by the width of the first picture
+            for c in str(h): put(w['hour_array'][int(c)], x, w['hour_startY']); x += picture(w['hour_array'][0]).width + w['hour_space']
+            x += picture(w['hour_unit_en']).width
+            for c in f"{s['minute']:02}": put(w['minute_array'][int(c)], x, w['hour_startY']); x += picture(w['minute_array'][0]).width + w['minute_space']
     a = np.asarray(im.convert('RGB')); lit = 100 * (a.max(2) > 12).mean()
     if rest: print('always-on lit %.1f%%' % lit); assert lit < 10
     faces.append(im)
 faces[0].resize((240, 240), Image.LANCZOS).save(A + 'icon.png'); faces[0].convert('RGB').save('dist/one.png')
 ink = {f + c: (lambda x: (int(x[0]), int(x[-1]) + 1))(np.where((np.asarray(picture(f'{f}/{c}.png'))[..., 3] > 127).any(0))[0]) for f in ('hour', 'min/day', 'hour/rest', 'min/rest') for c in '0123456789'}
-seen = set(); splits = set(); offs = []; calm = []
-def spots(hour, minute, folders, hx, hs, mx, ms): return [tuple(x + i * (picture(f + '/0.png').width + space) + e for e in ink[f + c]) for f, text, x, space in ((folders[0], hour, hx, hs), (folders[1], minute, mx, ms)) for i, c in enumerate(text)]
-for hour, minute, *at in json.load(open('dist/clocks.json')):
-    p = spots(hour, minute, ('hour', 'min/day'), *at[:4]); gaps = [b[0] - a[1] for a, b in zip(p, p[1:])]; split = gaps.pop(len(hour) - 1); seen.update(gaps)
-    off = (p[0][0] + p[-1][1]) / 2 - 240; offs.append(off); splits.add(split)
-    assert abs(off) <= 1 and 26 <= split <= 28 and all(3 <= g <= 18 for g in gaps) and p[-1][1] - p[0][0] <= 402, (hour, minute, p)
-    q = spots(hour, minute, ('hour/rest', 'min/rest'), *at[4:]); calm += [b[0] - a[1] for a, b in zip(q, q[1:])]; assert min(calm) >= 8 and q[0][0] >= 39 and q[-1][1] <= 441, (hour, minute, q)
-print('always-on digits are never closer than', min(calm), 'px')
-print('2880 clocks: off centre at most', max(map(abs, offs)), 'px, digit gaps', sorted(seen), 'hour to minute', sorted(splits))
+cell, split = picture('hour/0.png').width, picture('space.png').width; clocks = json.load(open('dist/clocks.json')); starts = {x for *_, x in clocks}; offs, gaps, splits = [], [], []
+for f in ('hour', 'min/day', 'hour/rest', 'min/rest'):
+    for c in '0123456789': assert picture(f'{f}/{c}.png').width == cell, 'every slot must be the same'
+for hour, minute, own in clocks:
+    for x0 in starts:   # also at every place an old hour could have left the clock, as if the code never woke up
+        x, spots = x0, []
+        for f, text in (('hour', hour), ('min/day', minute)):
+            for c in text: spots.append((x + ink[f + c][0], x + ink[f + c][1])); x += cell
+            x += split
+        between = [b[0] - a[1] for a, b in zip(spots, spots[1:])]; assert min(between) >= 8 and spots[0][0] >= 36 and spots[-1][1] <= 480, (hour, minute, x0, spots)
+        if x0 == own: offs.append((spots[0][0] + spots[-1][1]) / 2 - 240); splits.append(between.pop(len(hour) - 1)); gaps += between; assert spots[0][0] >= 44 and spots[-1][1] <= 436
+print(len(clocks), 'clocks, none can touch; off centre at most', max(map(abs, offs)), 'px; digit gaps', min(gaps), 'to', max(gaps), '; hour to minute', min(splits), 'to', max(splits))
 mask = Image.new('L', (1920, 1920)); ImageDraw.Draw(mask).ellipse((0, 0, 1919, 1919), fill=255); mask = mask.resize((480, 480))
 sheet = Image.new('RGB', (7 * 500 + 20, 1020), (24, 24, 27))
 for i, f in enumerate(faces): sheet.paste(f.convert('RGB'), (20 + i % 7 * 500, 20 + i // 7 * 500), mask)
